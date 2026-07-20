@@ -1,0 +1,9 @@
+bin/
+dist/
+*.exe
+*.test
+*.out
+coverage.txt
+.envrc
+.env
+.three-body/
