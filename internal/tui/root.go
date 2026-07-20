@@ -1,8 +1,17 @@
 package tui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+
+	"github.com/wilenWang/three-body/internal/bazi"
+	"github.com/wilenWang/three-body/internal/config"
+	"github.com/wilenWang/three-body/internal/domain"
+	"github.com/wilenWang/three-body/internal/llm"
+	"github.com/wilenWang/three-body/internal/llm/providers"
+	"github.com/wilenWang/three-body/internal/narrative"
+	"github.com/wilenWang/three-body/internal/save"
 )
 
 type Screen int
@@ -21,41 +30,153 @@ const (
 	ScreenSettings
 )
 
+// SharedState 各屏幕共享的可变状态
+type SharedState struct {
+	Keys      KeyMap
+	Width     int
+	Height    int
+	Config    *config.Config
+	Provider  llm.Provider
+	Engine    *narrative.Engine
+	Life      *domain.Life
+	Slot      string // 当前存档 slot(空 = 未落盘)
+	StartTime time.Time
+	LLMCalls  int
+	// 玩家输入的原始信息
+	BirthdayInput string
+	Meta          save.Meta
+}
+
+// SwitchScreenMsg 请求切屏
+type SwitchScreenMsg struct{ Target Screen }
+
+// ErrorMsg 顶部弹出错误提示
+type ErrorMsg struct{ Err error }
+
+// InfoMsg 顶部信息提示
+type InfoMsg struct{ Text string }
+
+// Root 顶层 model
 type Root struct {
-	active Screen
-	width  int
-	height int
+	shared  *SharedState
+	active  Screen
+	screens map[Screen]tea.Model
+	flash   string
 }
 
+// NewRoot 构造
 func NewRoot() *Root {
-	return &Root{active: ScreenWelcome}
+	sh := &SharedState{
+		Keys:      DefaultKeys(),
+		StartTime: time.Now(),
+	}
+	r := &Root{shared: sh, active: ScreenWelcome, screens: map[Screen]tea.Model{}}
+	r.screens[ScreenWelcome] = NewWelcome(sh)
+	r.screens[ScreenConfig] = NewConfigScreen(sh)
+	r.screens[ScreenBirthday] = NewBirthday(sh)
+	r.screens[ScreenBaZi] = NewBaZiScreen(sh)
+	r.screens[ScreenDynasty] = NewDynastyScreen(sh)
+	r.screens[ScreenReveal] = NewReveal(sh)
+	r.screens[ScreenGame] = NewGame(sh)
+	r.screens[ScreenChronicle] = NewChronicle(sh)
+	r.screens[ScreenDeath] = NewDeath(sh)
+	r.screens[ScreenSaves] = NewSaves(sh)
+	r.screens[ScreenSettings] = NewSettings(sh)
+	return r
 }
 
-func (r *Root) Init() tea.Cmd { return nil }
+func (r *Root) Init() tea.Cmd {
+	// 加载配置(如果存在)
+	if cfg, err := config.Load(); err == nil {
+		r.shared.Config = cfg
+		if p, err := buildProvider(cfg); err == nil {
+			r.shared.Provider = p
+		}
+	}
+	return r.screens[r.active].Init()
+}
+
+// buildProvider 根据 config 构造 Provider;失败 → fake
+func buildProvider(cfg *config.Config) (llm.Provider, error) {
+	if cfg == nil {
+		return providers.NewFake(), nil
+	}
+	return config.BuildProvider(cfg)
+}
 
 func (r *Root) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
-		r.width = m.Width
-		r.height = m.Height
+		r.shared.Width = m.Width
+		r.shared.Height = m.Height
 	case tea.KeyMsg:
-		switch m.String() {
-		case "q", "ctrl+c":
+		if m.String() == "ctrl+c" {
 			return r, tea.Quit
 		}
+	case SwitchScreenMsg:
+		r.active = m.Target
+		return r, r.screens[r.active].Init()
+	case ErrorMsg:
+		if m.Err != nil {
+			r.flash = "❌ " + m.Err.Error()
+		}
+		return r, tea.Batch(clearFlashCmd())
+	case InfoMsg:
+		r.flash = "ℹ  " + m.Text
+		return r, tea.Batch(clearFlashCmd())
+	case clearFlashMsg:
+		r.flash = ""
 	}
-	return r, nil
+	m, cmd := r.screens[r.active].Update(msg)
+	r.screens[r.active] = m
+	return r, cmd
 }
 
-var titleStyle = lipgloss.NewStyle().
-	Bold(true).
-	Foreground(lipgloss.Color("205")).
-	MarginBottom(1)
-
-var hintStyle = lipgloss.NewStyle().
-	Foreground(lipgloss.Color("240"))
-
 func (r *Root) View() string {
-	return titleStyle.Render("三体人生 · Hello TUI") + "\n" +
-		hintStyle.Render("(M0 骨架 · 按 q 退出)")
+	body := r.screens[r.active].View()
+	if r.flash != "" {
+		return Warn.Render(r.flash) + "\n" + body
+	}
+	return body
+}
+
+// SwitchTo helper
+func SwitchTo(s Screen) tea.Cmd {
+	return func() tea.Msg { return SwitchScreenMsg{Target: s} }
+}
+
+// EnsureLifeInit 若 Life 未初始化,则用玩家八字建一份
+func (s *SharedState) EnsureLifeInit(p domain.Player) {
+	if s.Life == nil {
+		s.Life = domain.NewLife(p, time.Now().UnixNano())
+	}
+	if s.Engine == nil {
+		provider := s.Provider
+		if provider == nil {
+			provider = providers.NewFake()
+		}
+		s.Engine = narrative.NewEngine(provider, s.Life.RNGSeed)
+	}
+}
+
+// EnsureFake 若没有真 provider,使用 fake
+func (s *SharedState) EnsureFake() {
+	if s.Provider == nil {
+		s.Provider = providers.NewFake()
+	}
+}
+
+// ClonePlayerFromBazi 由 bazi + 属性 + 其他信息构造 Player
+func BuildPlayer(b bazi.BaZi, a bazi.Attributes, name string, gender domain.Gender, d domain.Dynasty) domain.Player {
+	class := domain.DetermineSocialClass(b, a)
+	return domain.Player{
+		BaZi: b, Attributes: a, Dynasty: d, SocialClass: class,
+		Name: name, Gender: gender, Alive: true,
+	}
+}
+
+type clearFlashMsg struct{}
+
+func clearFlashCmd() tea.Cmd {
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return clearFlashMsg{} })
 }
