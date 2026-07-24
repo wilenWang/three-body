@@ -7,3 +7,24 @@ coverage.txt
 .envrc
 .env
 .three-body/
+
+# Logs & temp
+*.log
+*.swp
+*.swo
+*~
+tmp/
+temp/
+
+# OS
+.DS_Store
+
+# Editors / IDEs
+.claude/
+.vscode/
+.idea/
+
+# Go debug & profiling
+__debug_bin
+*.prof
+*.pprof
