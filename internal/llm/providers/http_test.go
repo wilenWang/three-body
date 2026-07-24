@@ -100,7 +100,7 @@ func TestOpenAIHTTP(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
-	p := NewOpenAI("sk-xx", "test-model", srv.URL)
+	p := NewOpenAI("sk-xx", "test-model", srv.URL, nil)
 	oc, err := p.GenerateOutcome(context.Background(), llm.OutcomeReq{ChoiceID: "A", ChoiceLabel: "回家"})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestOpenAIHTTP(t *testing.T) {
 }
 
 func TestDeepseekName(t *testing.T) {
-	p := NewDeepseek("k", "", "")
+	p := NewDeepseek("k", "", "", nil)
 	if p.Name() != "deepseek" {
 		t.Error("name")
 	}

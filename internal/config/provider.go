@@ -18,9 +18,9 @@ func buildProviderImpl(c *Config) (llm.Provider, error) {
 	case "anthropic":
 		return providers.NewAnthropic(pc.APIKey, pc.Model, pc.BaseURL), nil
 	case "openai":
-		return providers.NewOpenAI(pc.APIKey, pc.Model, pc.BaseURL), nil
+		return providers.NewOpenAI(pc.APIKey, pc.Model, pc.BaseURL, pc.Temperature), nil
 	case "deepseek":
-		return providers.NewDeepseek(pc.APIKey, pc.Model, pc.BaseURL), nil
+		return providers.NewDeepseek(pc.APIKey, pc.Model, pc.BaseURL, pc.Temperature), nil
 	default:
 		return providers.NewFake(), nil
 	}

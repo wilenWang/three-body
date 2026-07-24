@@ -10,19 +10,20 @@ import (
 
 // OpenAI provider (OpenAI Chat Completions)
 type OpenAI struct {
-	APIKey  string
-	Model   string
-	BaseURL string
+	APIKey      string
+	Model       string
+	BaseURL     string
+	Temperature *float64
 }
 
-func NewOpenAI(apiKey, model, baseURL string) *OpenAI {
+func NewOpenAI(apiKey, model, baseURL string, temperature *float64) *OpenAI {
 	if model == "" {
 		model = "gpt-4o-mini"
 	}
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
 	}
-	return &OpenAI{APIKey: apiKey, Model: model, BaseURL: baseURL}
+	return &OpenAI{APIKey: apiKey, Model: model, BaseURL: baseURL, Temperature: temperature}
 }
 
 func (o *OpenAI) Name() string { return "openai" }
@@ -36,7 +37,7 @@ type openaiReq struct {
 	Model       string      `json:"model"`
 	Messages    []openaiMsg `json:"messages"`
 	MaxTokens   int         `json:"max_tokens,omitempty"`
-	Temperature float64     `json:"temperature,omitempty"`
+	Temperature *float64    `json:"temperature,omitempty"`
 }
 
 type openaiResp struct {
@@ -58,8 +59,10 @@ func (o *OpenAI) chat(ctx context.Context, system, user string, maxTokens int) (
 			{Role: "system", Content: system},
 			{Role: "user", Content: user},
 		},
-		MaxTokens:   maxTokens,
-		Temperature: 0.8,
+		MaxTokens: maxTokens,
+	}
+	if o.Temperature != nil {
+		body.Temperature = o.Temperature
 	}
 	headers := map[string]string{"Authorization": "Bearer " + o.APIKey}
 	data, err := httpJSON(ctx, "POST", o.BaseURL+"/v1/chat/completions", headers, body)
@@ -80,7 +83,7 @@ func (o *OpenAI) chat(ctx context.Context, system, user string, maxTokens int) (
 }
 
 func (o *OpenAI) Ping(ctx context.Context) error {
-	_, err := o.chat(ctx, "", "Reply OK", 10)
+	_, err := o.chat(ctx, "", "Reply OK", 32)
 	return err
 }
 

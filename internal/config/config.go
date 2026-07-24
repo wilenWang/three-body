@@ -23,9 +23,10 @@ type Config struct {
 
 // ProviderConf 单个 provider 的配置
 type ProviderConf struct {
-	APIKey  string `yaml:"api_key"`
-	Model   string `yaml:"model"`
-	BaseURL string `yaml:"base_url"`
+	APIKey      string   `yaml:"api_key"`
+	Model       string   `yaml:"model"`
+	BaseURL     string   `yaml:"base_url"`
+	Temperature *float64 `yaml:"temperature,omitempty"`
 }
 
 // Preferences 用户偏好

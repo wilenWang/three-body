@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ type ConfigScreen struct {
 	cursor    int
 	providers []string
 	pickIdx   int
-	fieldKey  string // "" | "apikey" | "model" | "baseurl"
+	fieldKey  string // "" | "apikey" | "model" | "baseurl" | "temperature"
 	buf       string
 	msg       string
 }
@@ -78,6 +79,12 @@ func (c *ConfigScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					pc.Model = c.buf
 				case "baseurl":
 					pc.BaseURL = c.buf
+				case "temperature":
+					if c.buf == "" {
+						pc.Temperature = nil
+					} else if v, err := strconv.ParseFloat(c.buf, 64); err == nil {
+						pc.Temperature = &v
+					}
 				}
 			}
 			c.fieldKey = ""
@@ -100,7 +107,7 @@ func (c *ConfigScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			c.cursor--
 		}
 	case "down", "j":
-		if c.cursor < 5 {
+		if c.cursor < 6 {
 			c.cursor++
 		}
 	case "left", "h":
@@ -145,8 +152,15 @@ func (c *ConfigScreen) action() tea.Cmd {
 			c.buf = pc.BaseURL
 		}
 	case 4:
-		return c.testConn()
+		c.fieldKey = "temperature"
+		if pc := c.currentConf(); pc != nil && pc.Temperature != nil {
+			c.buf = strconv.FormatFloat(*pc.Temperature, 'f', -1, 64)
+		} else {
+			c.buf = ""
+		}
 	case 5:
+		return c.testConn()
+	case 6:
 		return c.saveConfig()
 	}
 	return nil
@@ -204,10 +218,15 @@ func (c *ConfigScreen) View() string {
 		} else if key == "" {
 			key = "(未设置)"
 		}
+		temp := "(默认)"
+		if pc.Temperature != nil {
+			temp = strconv.FormatFloat(*pc.Temperature, 'f', -1, 64)
+		}
 		rows = append(rows,
 			"API Key : "+key,
 			"Model   : "+or(pc.Model, "(默认)"),
 			"BaseURL : "+or(pc.BaseURL, "(默认)"),
+			"Temperature : "+temp,
 		)
 	} else {
 		rows = append(rows, "API Key : (fake 不需要)", "Model   : —", "BaseURL : —")
