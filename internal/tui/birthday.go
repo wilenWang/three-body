@@ -13,11 +13,10 @@ import (
 
 type Birthday struct {
 	shared *SharedState
-	// fields: year, month, day, hour, minute, gender, name
+	// fields: year, month, day, hour, minute, gender (name handled separately)
 	fields []int // 值
-	cursor int
+	cursor int   // 0-6, 6 = name
 	name   string
-	nameOn bool
 }
 
 func NewBirthday(s *SharedState) *Birthday {
@@ -33,7 +32,7 @@ func (b *Birthday) Init() tea.Cmd {
 	return nil
 }
 
-var fieldLabels = []string{"年", "月", "日", "时", "分", "性别"}
+var fieldLabels = []string{"年", "月", "日", "时", "分", "性别", "姓名"}
 
 func fieldMax(i int) int {
 	switch i {
@@ -68,48 +67,52 @@ func (b *Birthday) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return b, nil
 	}
-	// 姓名输入模式
-	if b.nameOn {
+
+	// 姓名行直接打字输入
+	if b.cursor == 6 {
 		switch k.Type {
-		case tea.KeyEsc:
-			b.nameOn = false
-		case tea.KeyEnter:
-			b.nameOn = false
 		case tea.KeyBackspace:
 			if len(b.name) > 0 {
 				rs := []rune(b.name)
 				b.name = string(rs[:len(rs)-1])
 			}
+			return b, nil
 		case tea.KeyRunes:
 			b.name += string(k.Runes)
+			return b, nil
 		case tea.KeySpace:
 			b.name += " "
+			return b, nil
 		}
-		return b, nil
 	}
+
 	switch k.String() {
-	case "left", "h":
+	case "up", "k":
 		if b.cursor > 0 {
 			b.cursor--
 		}
-	case "right", "l", "tab":
-		if b.cursor < len(b.fields)-1 {
+	case "down", "j":
+		if b.cursor < 6 {
 			b.cursor++
 		}
-	case "up", "k":
-		v := b.fields[b.cursor] + 1
-		if v > fieldMax(b.cursor) {
-			v = fieldMin(b.cursor)
+	case "left", "h":
+		if b.cursor == 6 {
+			return b, nil
 		}
-		b.fields[b.cursor] = v
-	case "down", "j":
 		v := b.fields[b.cursor] - 1
 		if v < fieldMin(b.cursor) {
 			v = fieldMax(b.cursor)
 		}
 		b.fields[b.cursor] = v
-	case "n":
-		b.nameOn = true
+	case "right", "l", "tab":
+		if b.cursor == 6 {
+			return b, nil
+		}
+		v := b.fields[b.cursor] + 1
+		if v > fieldMax(b.cursor) {
+			v = fieldMin(b.cursor)
+		}
+		b.fields[b.cursor] = v
 	case "esc":
 		return b, SwitchTo(ScreenWelcome)
 	case "enter":
@@ -139,36 +142,39 @@ func (b *Birthday) confirm() tea.Cmd {
 func (b *Birthday) View() string {
 	var sb strings.Builder
 	sb.WriteString(Title.Render("输入出生日期") + "\n\n")
-	for i, v := range b.fields {
+	for i := 0; i <= 6; i++ {
 		label := fieldLabels[i]
-		val := fmt.Sprintf("%d", v)
-		if i == 5 {
-			if v == 0 {
-				val = "男"
-			} else {
-				val = "女"
+		var item string
+		if i == 6 {
+			name := b.name
+			if name == "" {
+				name = "(留空则默认「无名氏」)"
 			}
+			if i == b.cursor {
+				item = fmt.Sprintf("%s: %s▍", label, name)
+			} else {
+				item = fmt.Sprintf("%s: %s", label, name)
+			}
+		} else {
+			v := b.fields[i]
+			val := fmt.Sprintf("%d", v)
+			if i == 5 {
+				if v == 0 {
+					val = "男"
+				} else {
+					val = "女"
+				}
+			}
+			item = fmt.Sprintf("%s: %s", label, val)
 		}
-		item := fmt.Sprintf("%s: %s", label, val)
 		if i == b.cursor {
-			sb.WriteString(Select.Render("[" + item + "]"))
+			sb.WriteString(Select.Render(" ▶ " + item))
 		} else {
-			sb.WriteString(Muted.Render(" " + item + " "))
+			sb.WriteString("   " + Muted.Render(item))
 		}
-		sb.WriteString("  ")
+		sb.WriteString("\n")
 	}
-	sb.WriteString("\n\n")
-	sb.WriteString("姓名: ")
-	if b.nameOn {
-		sb.WriteString(Select.Render(b.name + "▍"))
-	} else {
-		if b.name == "" {
-			sb.WriteString(Muted.Render("(留空则默认「无名氏」,按 n 输入)"))
-		} else {
-			sb.WriteString(b.name)
-		}
-	}
-	sb.WriteString("\n\n")
-	sb.WriteString(Muted.Render("←→ 切字段   ↑↓ 增减   n 姓名   Enter 确认   Esc 返回"))
+	sb.WriteString("\n")
+	sb.WriteString(Muted.Render("↑↓ 切换字段   ← → 调整值/选项   姓名行直接打字   Enter 确认   Esc 返回"))
 	return sb.String()
 }
