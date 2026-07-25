@@ -1,0 +1,68 @@
+package tui
+
+import (
+	"reflect"
+	"testing"
+)
+
+func TestWrapText(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		width int
+		want  []string
+	}{
+		{"空串", "", 10, []string{""}},
+		{"短行不换", "你好", 10, []string{"你好"}},
+		{"中文按宽度断行", "你好世界啊", 4, []string{"你好", "世界", "啊"}},
+		{"英文按宽度断行", "hello", 3, []string{"hel", "lo"}},
+		{"中英混排", "ab你cd", 4, []string{"ab你", "cd"}},
+		{"显式换行", "一\n二", 10, []string{"一", "二"}},
+		{"宽度兜底为1", "abc", 0, []string{"a", "b", "c"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := wrapText(c.in, c.width)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("wrapText(%q, %d) = %q, want %q", c.in, c.width, got, c.want)
+			}
+		})
+	}
+}
+
+func TestClampOffset(t *testing.T) {
+	cases := []struct {
+		name               string
+		offset, total, win int
+		want               int
+	}{
+		{"正常", 3, 20, 8, 3},
+		{"负值归零", -2, 20, 8, 0},
+		{"超界钳到最大", 99, 20, 8, 12},
+		{"内容不足一屏", 5, 6, 8, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := clampOffset(c.offset, c.total, c.win); got != c.want {
+				t.Errorf("clampOffset(%d, %d, %d) = %d, want %d", c.offset, c.total, c.win, got, c.want)
+			}
+		})
+	}
+}
+
+func TestTVContentWidth(t *testing.T) {
+	cases := []struct {
+		term, want int
+	}{
+		{0, 70},  // 未收到 WindowSizeMsg 时按 80 列兜底
+		{80, 70}, // 完整电视:80-2外框-4装饰-2屏幕框-2内边距
+		{72, 62}, // 完整电视下限
+		{71, 67}, // 降级:71-2边框-2内边距
+		{60, 56},
+	}
+	for _, c := range cases {
+		if got := TVContentWidth(c.term); got != c.want {
+			t.Errorf("TVContentWidth(%d) = %d, want %d", c.term, got, c.want)
+		}
+	}
+}
