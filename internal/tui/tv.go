@@ -13,15 +13,13 @@ const (
 	tvMaxWidth = 80
 	// tvMinWidth 电视机最小列数
 	tvMinWidth = 20
-	// tvSideWidth 电视右侧装饰列(旋钮/扬声器)占用列数
-	tvSideWidth = 4
 )
 
 // TVContentWidth 返回电视机屏幕内容区的可用列数;termWidth <= 0 时按 80 列兜底
 func TVContentWidth(termWidth int) int {
 	w := tvOuterWidth(termWidth)
 	if w >= tvFullMinWidth {
-		return w - 2 /*外框*/ - tvSideWidth - 2 /*屏幕框*/ - 2 /*屏幕内边距*/
+		return w - 2 /*外框*/ - 2 /*屏幕框*/ - 2 /*屏幕内边距*/
 	}
 	return w - 2 - 2 // 降级:单层边框 + 内边距
 }
@@ -140,28 +138,12 @@ func RenderTV(termWidth int, content []string) string {
 	// 外框上沿,中央与天线相接
 	top := "╭" + strings.Repeat("─", w-2) + "╮"
 	sb.WriteString(replaceRuneAt(top, mid, '┴') + "\n")
-	// 外框内容行,右侧带装饰列
-	for i, row := range rows {
-		sb.WriteString("│" + row + tvDeco(i, len(rows)) + "│\n")
+	// 外框内容行
+	for _, row := range rows {
+		sb.WriteString("│" + row + "│\n")
 	}
 	sb.WriteString("╰" + strings.Repeat("─", w-2) + "╯\n")
 	// 支脚
 	sb.WriteString(strings.Repeat(" ", 4) + "╱" + strings.Repeat(" ", w-10) + "╲")
 	return sb.String()
-}
-
-// tvDeco 返回电视右侧装饰列第 i 行(共 total 行)的内容,固定 tvSideWidth 列宽
-func tvDeco(i, total int) string {
-	switch {
-	case i == 1:
-		return " ○  "
-	case i == 2:
-		return " □  "
-	case i == total-2:
-		return " ◎  "
-	case i >= 4 && i <= total-4:
-		return " ▓▓ "
-	default:
-		return "    "
-	}
 }

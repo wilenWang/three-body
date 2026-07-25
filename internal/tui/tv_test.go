@@ -57,9 +57,9 @@ func TestTVContentWidth(t *testing.T) {
 	cases := []struct {
 		term, want int
 	}{
-		{0, 70},  // 未收到 WindowSizeMsg 时按 80 列兜底
-		{80, 70}, // 完整电视:80-2外框-4装饰-2屏幕框-2内边距
-		{72, 62}, // 完整电视下限
+		{0, 74},  // 未收到 WindowSizeMsg 时按 80 列兜底
+		{80, 74}, // 完整电视:80-2外框-2屏幕框-2内边距
+		{72, 66}, // 完整电视下限
 		{71, 67}, // 降级:71-2边框-2内边距
 		{60, 56},
 	}
@@ -71,9 +71,8 @@ func TestTVContentWidth(t *testing.T) {
 }
 
 func TestRenderTVFull(t *testing.T) {
-	// 6 行内容 → 屏幕框共 8 行,旋钮 ○ □、扬声器 ▓、旋钮 ◎ 各居其位互不重叠
 	out := RenderTV(80, []string{"hello", "世界", "c", "d", "e", "f"})
-	for _, marker := range []string{"┴", "○", "□", "▓", "◎", "╱", "hello", "世界"} {
+	for _, marker := range []string{"┴", "╱", "hello", "世界"} {
 		if !strings.Contains(out, marker) {
 			t.Errorf("完整电视机缺少元素 %q", marker)
 		}
