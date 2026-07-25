@@ -338,19 +338,21 @@ func (g *Game) hintLine() string {
 	case gsShowText, gsShowOut:
 		return "Space 加速   Ctrl+H 大事记   Ctrl+S 存档   Ctrl+Q 退出"
 	case gsAwaitPick:
-		return "↑↓选择  Enter/字母确认  PgUp/PgDn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
+		return "↑↓选择 Enter确认 PgUp/Dn滚屏 ^H大事记 ^S存档 ^Q退出"
 	}
 	return "Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 }
 
-// textHeight 返回剧情文本区的固定行数,终端高度不足时收缩
+// textHeight 返回剧情文本区的固定行数,终端高度不足时收缩。
+// 固定开销 17 行(内容固定 10:状态2+分隔1+选项分隔1+选项4+分隔1+提示1;
+// RenderTV 外壳 7:天线2+外框2+屏幕框2+支脚1);h<20 时不再保证不溢出(下限 3 行时总高 20)
 func (g *Game) textHeight() int {
 	const def = 8
 	h := g.shared.Height
 	if h <= 0 {
 		return def
 	}
-	if v := h - 16; v < def {
+	if v := h - 17; v < def {
 		if v < 3 {
 			return 3
 		}

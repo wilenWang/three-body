@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
+	"github.com/wilenWang/three-body/internal/domain"
 	"github.com/wilenWang/three-body/internal/llm"
 )
 
@@ -44,5 +47,37 @@ func TestGameScrollResetOnNewEvent(t *testing.T) {
 	g.Update(gameOutcomeMsg{oc: llm.Outcome{Narrative: "结局"}})
 	if g.textOffset != 0 {
 		t.Errorf("新结局后 textOffset = %d, want 0", g.textOffset)
+	}
+}
+
+// TestGameViewFitsTerminal 锁定 View 在最常见终端尺寸下不破框、不超高
+func TestGameViewFitsTerminal(t *testing.T) {
+	p := domain.Player{
+		Name: "测试", Gender: domain.GenderMale, Dynasty: domain.DynastyMing,
+		SocialClass: domain.ClassScholar, Alive: true,
+	}
+	life := domain.NewLife(p, 42)
+	g := &Game{
+		shared: &SharedState{Life: life, Width: 80, Height: 24},
+		state:  gsAwaitPick,
+		event: llm.Event{
+			Text: "床前明月光,疑是地上霜。举头望明月,低头思故乡。",
+			Choices: []llm.Choice{
+				{ID: "A", Label: "冷静应对", Hint: "意志考验"},
+				{ID: "B", Label: "退避三舍", Hint: "损气运"},
+				{ID: "C", Label: "求助他人", Hint: "耗魅力"},
+				{ID: "D", Label: "静观其变"},
+			},
+		},
+	}
+	out := g.View()
+	lines := strings.Split(out, "\n")
+	if len(lines) > 24 {
+		t.Errorf("80x24 下 View 行数 = %d, want ≤ 24", len(lines))
+	}
+	for i, ln := range lines {
+		if w := lipgloss.Width(ln); w > 80 {
+			t.Errorf("第 %d 行宽度 = %d, want ≤ 80", i, w)
+		}
 	}
 }
