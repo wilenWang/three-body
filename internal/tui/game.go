@@ -37,8 +37,10 @@ type Game struct {
 	textShown int
 
 	choiceIdx int
-	err       string
-	pickID    string
+	// 剧情文本区滚动偏移(仅在 gsAwaitPick 下由 PgUp/PgDown 调整)
+	textOffset int
+	err        string
+	pickID     string
 }
 
 func NewGame(s *SharedState) *Game { return &Game{shared: s} }
@@ -101,12 +103,14 @@ func (g *Game) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		g.event = m.ev
 		g.textFull = m.ev.Text
 		g.textShown = 0
+		g.textOffset = 0
 		g.state = gsShowText
 		return g, tickGame(g.shared.tickSpeed())
 	case gameOutcomeMsg:
 		g.outcome = m.oc
 		g.textFull = m.oc.Narrative
 		g.textShown = 0
+		g.textOffset = 0
 		g.state = gsShowOut
 		return g, tickGame(g.shared.tickSpeed())
 	case gameTickMsg:
@@ -149,6 +153,17 @@ func (g *Game) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		if g.state == gsAwaitPick && g.choiceIdx < len(g.event.Choices)-1 {
 			g.choiceIdx++
+		}
+	case "pgup":
+		if g.state == gsAwaitPick {
+			g.textOffset -= g.textHeight()
+			if g.textOffset < 0 {
+				g.textOffset = 0
+			}
+		}
+	case "pgdown":
+		if g.state == gsAwaitPick {
+			g.textOffset += g.textHeight() // 上界在 View 中按实际行数钳制
 		}
 	case "enter":
 		if g.state == gsAwaitPick {
@@ -252,41 +267,70 @@ func (g *Game) View() string {
 		return "no life"
 	}
 	l := g.shared.Life
-	var sb strings.Builder
-	// 状态栏
-	sb.WriteString(g.renderStatus(l) + "\n")
-	sb.WriteString(strings.Repeat("─", 68) + "\n\n")
-	// 剧情区
+	cw := TVContentWidth(g.shared.Width)
+	th := g.textHeight()
+
+	var content []string
+	// 状态区(2 行)+ 分隔线
+	content = append(content, strings.Split(g.renderStatus(l), "\n")...)
+	content = append(content, strings.Repeat("─", cw))
+
+	// 剧情文本区:固定高度,右缘 ▲▼ 指示可滚动方向
+	var zone []string
 	switch g.state {
 	case gsGenEvent, gsIdle:
-		sb.WriteString(Muted.Render("正在推演此季命运……"))
+		zone = []string{Muted.Render("正在推演此季命运……")}
 	case gsGenOut:
-		sb.WriteString(Muted.Render("命运推演中……"))
+		zone = []string{Muted.Render("命运推演中……")}
 	default:
 		rs := []rune(g.textFull)
 		if g.textShown > len(rs) {
 			g.textShown = len(rs)
 		}
-		sb.WriteString(string(rs[:g.textShown]))
+		zone = wrapText(string(rs[:g.textShown]), cw-2)
 	}
-	sb.WriteString("\n\n")
+	offset := 0
+	if g.state == gsShowText || g.state == gsShowOut {
+		// 打字机播放中跟随最新内容
+		offset = clampOffset(len(zone)-th, len(zone), th)
+	} else if g.state == gsAwaitPick {
+		offset = clampOffset(g.textOffset, len(zone), th)
+	}
+	for i := 0; i < th; i++ {
+		line := ""
+		if idx := offset + i; idx < len(zone) {
+			line = zone[idx]
+		}
+		ind := " "
+		if i == 0 && offset > 0 {
+			ind = "▲"
+		}
+		if i == th-1 && offset+th < len(zone) {
+			ind = "▼"
+		}
+		content = append(content, padLine(line, cw-2)+" "+ind)
+	}
+
+	// 选项区
 	if g.state == gsAwaitPick {
-		sb.WriteString(strings.Repeat("─", 68) + "\n")
+		content = append(content, strings.Repeat("─", cw))
 		for i, c := range g.event.Choices {
 			line := fmt.Sprintf("  %s. %s", c.ID, c.Label)
 			if c.Hint != "" {
 				line += "   " + Muted.Render("("+c.Hint+")")
 			}
 			if i == g.choiceIdx {
-				sb.WriteString(Select.Render("▶" + line[1:]))
+				line = Select.Render("▶" + line[1:])
 			} else {
-				sb.WriteString(lipgloss.NewStyle().Foreground(Colors.Text).Render(line))
+				line = lipgloss.NewStyle().Foreground(Colors.Text).Render(line)
 			}
-			sb.WriteString("\n")
+			content = append(content, line)
 		}
 	}
-	sb.WriteString("\n" + Muted.Render(g.hintLine()))
-	return sb.String()
+
+	// 提示行
+	content = append(content, strings.Repeat("─", cw), Muted.Render(g.hintLine()))
+	return RenderTV(g.shared.Width, content)
 }
 
 func (g *Game) hintLine() string {
@@ -294,9 +338,25 @@ func (g *Game) hintLine() string {
 	case gsShowText, gsShowOut:
 		return "Space 加速   Ctrl+H 大事记   Ctrl+S 存档   Ctrl+Q 退出"
 	case gsAwaitPick:
-		return "↑↓选择  Enter/字母确认  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
+		return "↑↓选择  Enter/字母确认  PgUp/PgDn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 	}
 	return "Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
+}
+
+// textHeight 返回剧情文本区的固定行数,终端高度不足时收缩
+func (g *Game) textHeight() int {
+	const def = 8
+	h := g.shared.Height
+	if h <= 0 {
+		return def
+	}
+	if v := h - 16; v < def {
+		if v < 3 {
+			return 3
+		}
+		return v
+	}
+	return def
 }
 
 func (g *Game) renderStatus(l *domain.Life) string {

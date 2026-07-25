@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 func TestWrapText(t *testing.T) {
@@ -93,5 +95,17 @@ func TestRenderTVDegraded(t *testing.T) {
 	// 屏幕框 2 行 + 内容 1 行
 	if n := len(strings.Split(out, "\n")); n != 3 {
 		t.Errorf("行数 = %d, want 3", n)
+	}
+}
+
+// TestRenderTVLineWidths 验证完整模式下外框各行显示宽度一致(防止右边框锯齿)
+func TestRenderTVLineWidths(t *testing.T) {
+	out := RenderTV(80, []string{"hello", "世界", "c", "d", "e", "f"})
+	lines := strings.Split(out, "\n")
+	// 天线(前两行)与支脚(末行)为内缩装饰,其余行(外框上沿至下沿)宽度应一致
+	for i := 2; i < len(lines)-1; i++ {
+		if w := lipgloss.Width(lines[i]); w != 80 {
+			t.Errorf("第 %d 行宽度 = %d, want 80: %q", i, w, lines[i])
+		}
 	}
 }
