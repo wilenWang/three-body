@@ -101,3 +101,67 @@ func replaceRuneAt(s string, i int, r rune) string {
 	rs[i] = r
 	return string(rs)
 }
+
+// RenderTV 把内容行渲染进复古电视机造型;终端宽度不足 tvFullMinWidth 时
+// 自动降级为单层圆角边框。content 每行显示宽度应不超过 TVContentWidth(termWidth)。
+func RenderTV(termWidth int, content []string) string {
+	w := tvOuterWidth(termWidth)
+	cw := TVContentWidth(termWidth)
+
+	padded := make([]string, len(content))
+	for i, ln := range content {
+		padded[i] = padLine(ln, cw)
+	}
+
+	if w < tvFullMinWidth {
+		// 降级:单层圆角边框
+		var sb strings.Builder
+		sb.WriteString("╭" + strings.Repeat("─", cw+2) + "╮\n")
+		for _, ln := range padded {
+			sb.WriteString("│ " + ln + " │\n")
+		}
+		sb.WriteString("╰" + strings.Repeat("─", cw+2) + "╯")
+		return sb.String()
+	}
+
+	// 屏幕框(内层)
+	var rows []string
+	rows = append(rows, "╭"+strings.Repeat("─", cw+2)+"╮")
+	for _, ln := range padded {
+		rows = append(rows, "│ "+ln+" │")
+	}
+	rows = append(rows, "╰"+strings.Repeat("─", cw+2)+"╯")
+
+	var sb strings.Builder
+	// 天线
+	mid := w / 2
+	sb.WriteString(strings.Repeat(" ", mid-2) + `\ | /` + "\n")
+	sb.WriteString(strings.Repeat(" ", mid-1) + `\|/` + "\n")
+	// 外框上沿,中央与天线相接
+	top := "╭" + strings.Repeat("─", w-2) + "╮"
+	sb.WriteString(replaceRuneAt(top, mid, '┴') + "\n")
+	// 外框内容行,右侧带装饰列
+	for i, row := range rows {
+		sb.WriteString("│" + row + tvDeco(i, len(rows)) + "│\n")
+	}
+	sb.WriteString("╰" + strings.Repeat("─", w-2) + "╯\n")
+	// 支脚
+	sb.WriteString(strings.Repeat(" ", 4) + "╱" + strings.Repeat(" ", w-10) + "╲")
+	return sb.String()
+}
+
+// tvDeco 返回电视右侧装饰列第 i 行(共 total 行)的内容,固定 tvSideWidth 列宽
+func tvDeco(i, total int) string {
+	switch {
+	case i == 1:
+		return " ○  "
+	case i == 2:
+		return " □  "
+	case i == total-2:
+		return " ◎  "
+	case i >= 4 && i <= total-4:
+		return " ▓▓ "
+	default:
+		return "    "
+	}
+}

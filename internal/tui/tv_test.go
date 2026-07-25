@@ -2,6 +2,7 @@ package tui
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +65,33 @@ func TestTVContentWidth(t *testing.T) {
 		if got := TVContentWidth(c.term); got != c.want {
 			t.Errorf("TVContentWidth(%d) = %d, want %d", c.term, got, c.want)
 		}
+	}
+}
+
+func TestRenderTVFull(t *testing.T) {
+	// 6 行内容 → 屏幕框共 8 行,旋钮 ○ □、扬声器 ▓、旋钮 ◎ 各居其位互不重叠
+	out := RenderTV(80, []string{"hello", "世界", "c", "d", "e", "f"})
+	for _, marker := range []string{"┴", "○", "□", "▓", "◎", "╱", "hello", "世界"} {
+		if !strings.Contains(out, marker) {
+			t.Errorf("完整电视机缺少元素 %q", marker)
+		}
+	}
+	// 天线 2 行 + 外框上沿 1 行 + (屏幕框 2 行 + 内容 6 行) + 外框下沿 1 行 + 支脚 1 行
+	if n := len(strings.Split(out, "\n")); n != 13 {
+		t.Errorf("行数 = %d, want 13", n)
+	}
+}
+
+func TestRenderTVDegraded(t *testing.T) {
+	out := RenderTV(60, []string{"hello"})
+	if strings.Contains(out, "┴") || strings.Contains(out, "○") {
+		t.Error("窄终端不应出现天线/旋钮装饰")
+	}
+	if !strings.Contains(out, "╭") || !strings.Contains(out, "╰") {
+		t.Error("降级模式应保留圆角边框")
+	}
+	// 屏幕框 2 行 + 内容 1 行
+	if n := len(strings.Split(out, "\n")); n != 3 {
+		t.Errorf("行数 = %d, want 3", n)
 	}
 }
