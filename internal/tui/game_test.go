@@ -19,52 +19,85 @@ func testGameLife() *domain.Life {
 	return domain.NewLife(p, 42)
 }
 
-// TestGameScrollKeys 验证 PgUp/PgDn 与鼠标滚轮调整「距底部偏移」,各状态下均可滚屏
+// scrollTestGame 造一个含 10 段单行历史、贴底跟随的 Game(高度兜底 8 → maxTop=2)
+func scrollTestGame(state gameState) *Game {
+	g := &Game{shared: &SharedState{}, state: state, followBottom: true}
+	for i := 0; i < 10; i++ {
+		g.segments = append(g.segments, segment{kind: segEvent, text: "床前明月光疑是地上霜床前明月光疑是地上霜"})
+	}
+	return g
+}
+
+// TestGameScrollKeys 验证 PgUp/PgDn 与鼠标滚轮的锚定式滚动:上滚锚定顶行、回到底部恢复跟随
 func TestGameScrollKeys(t *testing.T) {
-	g := &Game{shared: &SharedState{}, state: gsAwaitPick}
+	g := scrollTestGame(gsAwaitPick) // maxTop = 2
 	g.Update(tea.KeyMsg{Type: tea.KeyPgUp})
-	if g.scrollOffset != g.novelHeight() {
-		t.Errorf("pgup 后 scrollOffset = %d, want %d", g.scrollOffset, g.novelHeight())
+	if g.followBottom || g.topLine != 0 {
+		t.Errorf("pgup 后 followBottom=%v topLine=%d, want false/0(锚定并钳到顶)", g.followBottom, g.topLine)
 	}
 	g.Update(tea.KeyMsg{Type: tea.KeyPgDown})
-	if g.scrollOffset != 0 {
-		t.Errorf("pgdown 后 scrollOffset = %d, want 0", g.scrollOffset)
+	if !g.followBottom {
+		t.Errorf("pgdown 回到底部后应恢复贴底跟随")
 	}
-	// 底部再往下翻保持 0
+	// 贴底时 pgdown 无副作用
 	g.Update(tea.KeyMsg{Type: tea.KeyPgDown})
-	if g.scrollOffset != 0 {
-		t.Errorf("底部 pgdown 后 scrollOffset = %d, want 0", g.scrollOffset)
+	if !g.followBottom || g.topLine != 0 {
+		t.Errorf("贴底 pgdown 后 followBottom=%v topLine=%d, want true/0", g.followBottom, g.topLine)
 	}
 	// 打字机播放中也可滚屏
-	g2 := &Game{shared: &SharedState{}, state: gsShowText}
+	g2 := scrollTestGame(gsShowText)
 	g2.Update(tea.KeyMsg{Type: tea.KeyPgUp})
-	if g2.scrollOffset != g2.novelHeight() {
-		t.Errorf("gsShowText 下 pgup 应滚动, got %d", g2.scrollOffset)
+	if g2.followBottom {
+		t.Errorf("gsShowText 下 pgup 应锚定退出贴底")
 	}
-	// 鼠标滚轮:一次 3 行
-	g3 := &Game{shared: &SharedState{}, state: gsAwaitPick}
+	// 鼠标滚轮:一次 3 行;maxTop=2,滚 3 行钳到 0
+	g3 := scrollTestGame(gsAwaitPick)
 	g3.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelUp})
-	if g3.scrollOffset != 3 {
-		t.Errorf("滚轮上翻后 scrollOffset = %d, want 3", g3.scrollOffset)
+	if g3.followBottom || g3.topLine != 0 {
+		t.Errorf("滚轮上翻后 followBottom=%v topLine=%d, want false/0", g3.followBottom, g3.topLine)
 	}
 	g3.Update(tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonWheelDown})
-	if g3.scrollOffset != 0 {
-		t.Errorf("滚轮下翻后 scrollOffset = %d, want 0", g3.scrollOffset)
+	if !g3.followBottom {
+		t.Errorf("滚轮下翻到底后应恢复贴底跟随")
 	}
 }
 
-// TestGameScrollKeptOnNewEvent 验证新事件到达时保持玩家滚动视角,并追加回合标题段
-func TestGameScrollKeptOnNewEvent(t *testing.T) {
-	g := &Game{shared: &SharedState{Life: testGameLife()}, state: gsAwaitPick, scrollOffset: 5}
+// TestGameScrollAnchoredOnNewEvent 验证上滚阅读时新内容到达不改变玩家视角(顶行行号锚定)
+func TestGameScrollAnchoredOnNewEvent(t *testing.T) {
+	g := scrollTestGame(gsAwaitPick)
+	g.shared.Life = testGameLife()
+	g.Update(tea.KeyMsg{Type: tea.KeyPgUp}) // 退出贴底,锚定
+	g.topLine = 1                           // 锚到第 1 行
+	w := TVContentWidth(g.shared.Width) - 2
+	before := g.renderNovelLines(w)[1]
 	g.Update(gameEventMsg{ev: llm.Event{Text: "新事件"}})
-	if g.scrollOffset != 5 {
-		t.Errorf("新事件后 scrollOffset = %d, want 5(保持视角)", g.scrollOffset)
+	if g.followBottom || g.topLine != 1 {
+		t.Fatalf("新事件后 followBottom=%v topLine=%d, want false/1(视角不动)", g.followBottom, g.topLine)
 	}
-	if len(g.segments) != 1 || g.segments[0].kind != segHeader {
-		t.Fatalf("新事件后 segments = %+v, want 1 条标题段", g.segments)
+	after := g.renderNovelLines(w)[1]
+	if after != before {
+		t.Errorf("新事件后顶行内容变化: %q → %q", before, after)
 	}
-	if g.state != gsShowText || g.liveText != "新事件" {
-		t.Errorf("state = %d, liveText = %q; want gsShowText + 新事件", g.state, g.liveText)
+}
+
+// TestSpaceFastForward 验证空格快进后下一 tick 恰好沉淀一次并转入等选
+func TestSpaceFastForward(t *testing.T) {
+	g := &Game{shared: &SharedState{Life: testGameLife()}, state: gsShowText, liveText: "你好世界"}
+	g.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if g.liveShown != 4 {
+		t.Fatalf("空格后 liveShown = %d, want 4", g.liveShown)
+	}
+	g.Update(gameTickMsg{})
+	if g.state != gsAwaitPick {
+		t.Errorf("快进后 tick state = %d, want gsAwaitPick(%d)", g.state, gsAwaitPick)
+	}
+	if len(g.segments) != 1 || g.segments[0].kind != segEvent || g.segments[0].text != "你好世界" {
+		t.Errorf("segments = %+v, want 1 条事件段「你好世界」", g.segments)
+	}
+	// 转入等选后再按空格不应重复沉淀
+	g.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if len(g.segments) != 1 {
+		t.Errorf("重复空格后 segments 数 = %d, want 1", len(g.segments))
 	}
 }
 
@@ -141,6 +174,9 @@ func TestRebuildHistory(t *testing.T) {
 		if g.segments[i].kind != w.kind || g.segments[i].text != w.text {
 			t.Errorf("segments[%d] = %+v, want %+v", i, g.segments[i], w)
 		}
+	}
+	if !g.followBottom {
+		t.Errorf("Init 重建历史后应贴底跟随")
 	}
 	if g.state != gsGenEvent {
 		t.Errorf("Init 后 state = %d, want gsGenEvent(%d)", g.state, gsGenEvent)

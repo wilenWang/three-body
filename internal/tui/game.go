@@ -39,8 +39,10 @@ type Game struct {
 	liveShown int
 
 	choiceIdx int
-	// scrollOffset 小说区距底部的偏移行数,0 = 跟随最新;上界在 View 中按实际行数钳制
-	scrollOffset int
+	// followBottom 为 true 时小说区贴底跟随最新;为 false 时 topLine 锚定视口顶行的绝对行号,
+	// 历史增长不影响玩家当前阅读位置
+	followBottom bool
+	topLine      int
 	err          string
 	pickID       string
 
@@ -63,7 +65,8 @@ func (g *Game) Init() tea.Cmd {
 func (g *Game) rebuildHistory() {
 	g.segments = nil
 	g.liveText, g.liveShown = "", 0
-	g.scrollOffset = 0
+	g.followBottom = true
+	g.topLine = 0
 	g.cacheKey = ""
 	l := g.shared.Life
 	if l == nil {
@@ -195,12 +198,36 @@ func (g *Game) settleLive() {
 	g.liveText, g.liveShown = "", 0
 }
 
-// scrollUp / scrollDown 调整距底部的滚动偏移;上界在 View 中按实际行数钳制
-func (g *Game) scrollUp(n int) { g.scrollOffset += n }
+// maxTop 小说区顶行可取的最大行号(内容不足一屏时为 0)
+func (g *Game) maxTop() int {
+	total := len(g.renderNovelLines(TVContentWidth(g.shared.Width) - 2))
+	if m := total - g.novelHeight(); m > 0 {
+		return m
+	}
+	return 0
+}
+
+// scrollUp 向上翻历史:贴底状态时先锚定当前视口,再上移 n 行
+func (g *Game) scrollUp(n int) {
+	if g.followBottom {
+		g.topLine = g.maxTop()
+		g.followBottom = false
+	}
+	g.topLine -= n
+	if g.topLine < 0 {
+		g.topLine = 0
+	}
+}
+
+// scrollDown 向底部方向翻 n 行;到达底部后恢复贴底跟随
 func (g *Game) scrollDown(n int) {
-	g.scrollOffset -= n
-	if g.scrollOffset < 0 {
-		g.scrollOffset = 0
+	if g.followBottom {
+		return
+	}
+	g.topLine += n
+	if g.topLine >= g.maxTop() {
+		g.followBottom = true
+		g.topLine = 0
 	}
 }
 
@@ -358,20 +385,12 @@ func (g *Game) View() string {
 	// 小说滚动区:历史段落 + 打字机当前段;scrollOffset 为距底部偏移,右缘 ▲▼ 指示
 	lines := g.renderNovelLines(cw - 2)
 	total := len(lines)
-	maxScroll := total - nh
-	if maxScroll < 0 {
-		maxScroll = 0
-	}
-	off := g.scrollOffset
-	if off > maxScroll {
-		off = maxScroll
-	}
-	if off < 0 {
-		off = 0
-	}
-	top := total - nh - off
+	top := total - nh // followBottom:贴底
 	if top < 0 {
 		top = 0
+	}
+	if !g.followBottom {
+		top = clampOffset(g.topLine, total, nh)
 	}
 	for i := 0; i < nh; i++ {
 		line := ""
