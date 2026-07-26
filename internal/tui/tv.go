@@ -9,8 +9,6 @@ import (
 const (
 	// tvFullMinWidth 渲染完整复古电视机所需的最小终端列数
 	tvFullMinWidth = 72
-	// tvMaxWidth 电视机最大列数
-	tvMaxWidth = 80
 	// tvMinWidth 电视机最小列数
 	tvMinWidth = 20
 )
@@ -24,13 +22,10 @@ func TVContentWidth(termWidth int) int {
 	return w - 2 - 2 // 降级:单层边框 + 内边距
 }
 
-// tvOuterWidth 把终端宽度钳制到电视机外框宽度
+// tvOuterWidth 把终端宽度钳制到电视机外框宽度;不再限制最大宽度,随终端横向自适应
 func tvOuterWidth(termWidth int) int {
 	if termWidth <= 0 {
 		termWidth = 80
-	}
-	if termWidth > tvMaxWidth {
-		return tvMaxWidth
 	}
 	if termWidth < tvMinWidth {
 		return tvMinWidth

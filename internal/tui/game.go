@@ -464,9 +464,9 @@ func (g *Game) renderNovelLines(width int) []string {
 func (g *Game) hintLine() string {
 	switch g.state {
 	case gsShowText, gsShowOut:
-		return "Space 加速  PgUp/Dn 滚屏  ^H 大事记  ^S 存档  ^Q 退出"
+		return "Space 加速  PgUp/Dn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 	case gsAwaitPick:
-		return "↑↓选择 Enter确认  PgUp/Dn滚屏  ^H大事记 ^S存档 ^Q退出"
+		return "↑↓选择 Enter确认  PgUp/Dn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 	}
 	return "PgUp/Dn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 }

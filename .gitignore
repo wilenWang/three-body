@@ -28,3 +28,5 @@ temp/
 __debug_bin
 *.prof
 *.pprof
+
+docs/
