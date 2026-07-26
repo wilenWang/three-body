@@ -107,3 +107,25 @@ func TestPrologue(t *testing.T) {
 		t.Error("prologue empty")
 	}
 }
+
+// TestApplyStoresEventText 验证 Apply 把事件原文单独存入条目(供小说式历史重建)
+func TestApplyStoresEventText(t *testing.T) {
+	l := mkLife(t)
+	eng := NewEngine(providers.NewFake(), 1)
+	ev := llm.Event{
+		Text:    "村口来了一位游方道士。",
+		Choices: []llm.Choice{{ID: "A", Label: "上前搭话"}},
+	}
+	oc := llm.Outcome{Narrative: "道士赠你一本残破拳谱。"}
+	eng.Apply(l, ev, "A", oc)
+	if len(l.Chronicle.Entries) != 1 {
+		t.Fatalf("entries=%d, want 1", len(l.Chronicle.Entries))
+	}
+	e := l.Chronicle.Entries[0]
+	if e.EventText != "村口来了一位游方道士。" {
+		t.Errorf("EventText = %q, want %q", e.EventText, "村口来了一位游方道士。")
+	}
+	if e.Consequence != "道士赠你一本残破拳谱。" {
+		t.Errorf("Consequence = %q, want %q", e.Consequence, "道士赠你一本残破拳谱。")
+	}
+}

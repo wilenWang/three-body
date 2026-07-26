@@ -92,6 +92,7 @@ func (e *Engine) Apply(l *domain.Life, ev llm.Event, choiceID string, oc llm.Out
 		Category:    domain.EventCategory(oc.ChronicleEntry.Category),
 		Summary:     oc.ChronicleEntry.Summary,
 		FullText:    full,
+		EventText:   ev.Text,
 		Choice:      label,
 		Consequence: oc.Narrative,
 		Tags:        oc.ChronicleEntry.Tags,
