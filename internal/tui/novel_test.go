@@ -22,6 +22,15 @@ func TestRenderSegment(t *testing.T) {
 	if len(lines) != 2 || lines[0] != "" || !strings.Contains(lines[1], "15岁 · 春") {
 		t.Fatalf("标题段渲染异常: %q", lines)
 	}
+	// 宽度 40 时居中 padding 生效:标题前有前导空格(在样式文本内部,不受 ANSI 码影响)
+	if !strings.Contains(lines[1], " ─── 15岁") {
+		t.Errorf("标题段应有居中前导空格: %q", lines[1])
+	}
+	// 窄宽度下 pad 钳 0,不 panic 且仍返回 2 行
+	lines = renderSegment(segment{kind: segHeader, text: "15岁 · 春"}, 10)
+	if len(lines) != 2 {
+		t.Errorf("窄宽度标题段行数 = %d, want 2: %q", len(lines), lines)
+	}
 }
 
 // TestHeaderText 验证回合标题格式

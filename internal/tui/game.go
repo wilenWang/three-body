@@ -32,15 +32,21 @@ type Game struct {
 	state   gameState
 	event   llm.Event
 	outcome llm.Outcome
-	// 打字机
-	textFull  string
-	textShown int
+
+	segments []segment // 已沉淀的小说历史段落,只增不改
+	// 打字机:正在播放的当前段(事件或结局)
+	liveText  string
+	liveShown int
 
 	choiceIdx int
-	// 剧情文本区滚动偏移(仅在 gsAwaitPick 下由 PgUp/PgDown 调整)
-	textOffset int
-	err        string
-	pickID     string
+	// scrollOffset 小说区距底部的偏移行数,0 = 跟随最新;上界在 View 中按实际行数钳制
+	scrollOffset int
+	err          string
+	pickID       string
+
+	// 小说区渲染缓存:renderNovelLines 的输入指纹与结果
+	cacheKey   string
+	cacheLines []string
 }
 
 func NewGame(s *SharedState) *Game { return &Game{shared: s} }
@@ -48,7 +54,41 @@ func NewGame(s *SharedState) *Game { return &Game{shared: s} }
 func (g *Game) Init() tea.Cmd {
 	g.state = gsIdle
 	g.err = ""
+	g.rebuildHistory()
 	return g.startTurn()
+}
+
+// rebuildHistory 从大事记重建小说历史(读档或从大事记返回时调用);
+// 旧档条目无 EventText 时用 FullText(已含事件+结局)整块降级显示
+func (g *Game) rebuildHistory() {
+	g.segments = nil
+	g.liveText, g.liveShown = "", 0
+	g.scrollOffset = 0
+	g.cacheKey = ""
+	l := g.shared.Life
+	if l == nil {
+		return
+	}
+	for _, e := range l.Chronicle.Entries {
+		g.segments = append(g.segments, segment{kind: segHeader, text: headerText(e.Age, e.Season)})
+		switch {
+		case e.EventText != "":
+			g.segments = append(g.segments, segment{kind: segEvent, text: e.EventText})
+			if e.Choice != "" {
+				g.segments = append(g.segments, segment{kind: segChoice, text: e.Choice})
+			}
+			if e.Consequence != "" {
+				g.segments = append(g.segments, segment{kind: segOutcome, text: e.Consequence})
+			}
+		case e.FullText != "":
+			g.segments = append(g.segments, segment{kind: segEvent, text: e.FullText})
+			if e.Choice != "" {
+				g.segments = append(g.segments, segment{kind: segChoice, text: e.Choice})
+			}
+		case e.Summary != "":
+			g.segments = append(g.segments, segment{kind: segEvent, text: e.Summary})
+		}
+	}
 }
 
 type gameEventMsg struct {
@@ -101,36 +141,67 @@ func (g *Game) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case gameEventMsg:
 		g.event = m.ev
-		g.textFull = m.ev.Text
-		g.textShown = 0
-		g.textOffset = 0
+		l := g.shared.Life
+		g.segments = append(g.segments, segment{kind: segHeader, text: headerText(l.Turn.Age, l.Turn.Season)})
+		g.liveText = m.ev.Text
+		g.liveShown = 0
 		g.state = gsShowText
 		return g, tickGame(g.shared.tickSpeed())
 	case gameOutcomeMsg:
 		g.outcome = m.oc
-		g.textFull = m.oc.Narrative
-		g.textShown = 0
-		g.textOffset = 0
+		g.liveText = m.oc.Narrative
+		g.liveShown = 0
 		g.state = gsShowOut
 		return g, tickGame(g.shared.tickSpeed())
 	case gameTickMsg:
 		if g.state == gsShowText || g.state == gsShowOut {
-			rs := []rune(g.textFull)
-			if g.textShown < len(rs) {
-				g.textShown++
+			rs := []rune(g.liveText)
+			if g.liveShown < len(rs) {
+				g.liveShown++
 				return g, tickGame(g.shared.tickSpeed())
 			}
-			// done
+			// 播完:沉淀进历史
+			g.settleLive()
 			if g.state == gsShowText {
 				g.state = gsAwaitPick
-			} else if g.state == gsShowOut {
+			} else {
 				return g, g.applyAndAdvance()
 			}
 		}
 	case tea.KeyMsg:
 		return g.handleKey(m)
+	case tea.MouseMsg:
+		if m.Action == tea.MouseActionPress {
+			switch m.Button {
+			case tea.MouseButtonWheelUp:
+				g.scrollUp(3)
+			case tea.MouseButtonWheelDown:
+				g.scrollDown(3)
+			}
+		}
 	}
 	return g, nil
+}
+
+// settleLive 把播放完毕的当前段沉淀进小说历史
+func (g *Game) settleLive() {
+	kind := segEvent
+	if g.state == gsShowOut {
+		kind = segOutcome
+	}
+	if g.liveText != "" {
+		g.segments = append(g.segments, segment{kind: kind, text: g.liveText})
+	}
+	g.liveText, g.liveShown = "", 0
+}
+
+// scrollUp / scrollDown 调整距底部的滚动偏移;上界在 View 中按实际行数钳制
+func (g *Game) scrollUp(n int) { g.scrollOffset += n }
+func (g *Game) scrollDown(n int) {
+	g.scrollOffset -= n
+	if g.scrollOffset < 0 {
+		g.scrollOffset = 0
+	}
 }
 
 func (g *Game) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -144,27 +215,28 @@ func (g *Game) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case " ", "space":
 		// 加速打字机
 		if g.state == gsShowText || g.state == gsShowOut {
-			g.textShown = len([]rune(g.textFull))
+			g.liveShown = len([]rune(g.liveText))
 		}
 	case "up", "k":
-		if g.state == gsAwaitPick && g.choiceIdx > 0 {
-			g.choiceIdx--
+		if g.state == gsAwaitPick {
+			if g.choiceIdx > 0 {
+				g.choiceIdx--
+			}
+		} else {
+			g.scrollUp(1)
 		}
 	case "down", "j":
-		if g.state == gsAwaitPick && g.choiceIdx < len(g.event.Choices)-1 {
-			g.choiceIdx++
+		if g.state == gsAwaitPick {
+			if g.choiceIdx < len(g.event.Choices)-1 {
+				g.choiceIdx++
+			}
+		} else {
+			g.scrollDown(1)
 		}
 	case "pgup":
-		if g.state == gsAwaitPick {
-			g.textOffset -= g.textHeight()
-			if g.textOffset < 0 {
-				g.textOffset = 0
-			}
-		}
+		g.scrollUp(g.novelHeight())
 	case "pgdown":
-		if g.state == gsAwaitPick {
-			g.textOffset += g.textHeight() // 上界在 View 中按实际行数钳制
-		}
+		g.scrollDown(g.novelHeight())
 	case "enter":
 		if g.state == gsAwaitPick {
 			return g, g.pick(g.event.Choices[g.choiceIdx].ID)
@@ -195,6 +267,14 @@ func (g *Game) quickPick(id string) (tea.Model, tea.Cmd) {
 
 func (g *Game) pick(id string) tea.Cmd {
 	g.pickID = id
+	label := id
+	for _, c := range g.event.Choices {
+		if c.ID == id {
+			label = c.Label
+			break
+		}
+	}
+	g.segments = append(g.segments, segment{kind: segChoice, text: label})
 	g.state = gsGenOut
 	return g.fetchOutcome(id)
 }
@@ -268,44 +348,41 @@ func (g *Game) View() string {
 	}
 	l := g.shared.Life
 	cw := TVContentWidth(g.shared.Width)
-	th := g.textHeight()
+	nh := g.novelHeight()
 
 	var content []string
 	// 状态区(2 行)+ 分隔线
 	content = append(content, strings.Split(g.renderStatus(l), "\n")...)
 	content = append(content, strings.Repeat("─", cw))
 
-	// 剧情文本区:固定高度,右缘 ▲▼ 指示可滚动方向
-	var zone []string
-	switch g.state {
-	case gsGenEvent, gsIdle:
-		zone = []string{Muted.Render("正在推演此季命运……")}
-	case gsGenOut:
-		zone = []string{Muted.Render("命运推演中……")}
-	default:
-		rs := []rune(g.textFull)
-		if g.textShown > len(rs) {
-			g.textShown = len(rs)
-		}
-		zone = wrapText(string(rs[:g.textShown]), cw-2)
+	// 小说滚动区:历史段落 + 打字机当前段;scrollOffset 为距底部偏移,右缘 ▲▼ 指示
+	lines := g.renderNovelLines(cw - 2)
+	total := len(lines)
+	maxScroll := total - nh
+	if maxScroll < 0 {
+		maxScroll = 0
 	}
-	offset := 0
-	if g.state == gsShowText || g.state == gsShowOut {
-		// 打字机播放中跟随最新内容
-		offset = clampOffset(len(zone)-th, len(zone), th)
-	} else if g.state == gsAwaitPick {
-		offset = clampOffset(g.textOffset, len(zone), th)
+	off := g.scrollOffset
+	if off > maxScroll {
+		off = maxScroll
 	}
-	for i := 0; i < th; i++ {
+	if off < 0 {
+		off = 0
+	}
+	top := total - nh - off
+	if top < 0 {
+		top = 0
+	}
+	for i := 0; i < nh; i++ {
 		line := ""
-		if idx := offset + i; idx < len(zone) {
-			line = zone[idx]
+		if idx := top + i; idx < total {
+			line = lines[idx]
 		}
 		ind := " "
-		if i == 0 && offset > 0 {
+		if i == 0 && top > 0 {
 			ind = "▲"
 		}
-		if i == th-1 && offset+th < len(zone) {
+		if i == nh-1 && top+nh < total {
 			ind = "▼"
 		}
 		content = append(content, padLine(line, cw-2)+" "+ind)
@@ -333,32 +410,62 @@ func (g *Game) View() string {
 	return RenderTV(g.shared.Width, content)
 }
 
+// renderNovelLines 把历史段落与打字机当前段渲染为固定宽度的显示行,带缓存
+func (g *Game) renderNovelLines(width int) []string {
+	key := fmt.Sprintf("%d|%d|%d|%d", width, len(g.segments), g.liveShown, g.state)
+	if key == g.cacheKey {
+		return g.cacheLines
+	}
+	var out []string
+	for _, seg := range g.segments {
+		out = append(out, renderSegment(seg, width)...)
+	}
+	switch g.state {
+	case gsIdle, gsGenEvent:
+		out = append(out, Muted.Render("正在推演此季命运……"))
+	case gsGenOut:
+		out = append(out, Muted.Render("命运推演中……"))
+	case gsShowText, gsShowOut:
+		rs := []rune(g.liveText)
+		shown := g.liveShown
+		if shown > len(rs) {
+			shown = len(rs)
+		}
+		kind := segEvent
+		if g.state == gsShowOut {
+			kind = segOutcome
+		}
+		out = append(out, renderSegment(segment{kind: kind, text: string(rs[:shown])}, width)...)
+	}
+	g.cacheKey = key
+	g.cacheLines = out
+	return out
+}
+
 func (g *Game) hintLine() string {
 	switch g.state {
 	case gsShowText, gsShowOut:
-		return "Space 加速   Ctrl+H 大事记   Ctrl+S 存档   Ctrl+Q 退出"
+		return "Space 加速  PgUp/Dn 滚屏  ^H 大事记  ^S 存档  ^Q 退出"
 	case gsAwaitPick:
-		return "↑↓选择 Enter确认 PgUp/Dn滚屏 ^H大事记 ^S存档 ^Q退出"
+		return "↑↓选择 Enter确认  PgUp/Dn滚屏  ^H大事记 ^S存档 ^Q退出"
 	}
-	return "Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
+	return "PgUp/Dn 滚屏  Ctrl+H 大事记  Ctrl+S 存档  Ctrl+Q 退出"
 }
 
-// textHeight 返回剧情文本区的固定行数,终端高度不足时收缩。
-// 固定开销 17 行(内容固定 10:状态2+分隔1+选项分隔1+选项4+分隔1+提示1;
-// RenderTV 外壳 7:天线2+外框2+屏幕框2+支脚1);h<20 时不再保证不溢出(下限 3 行时总高 20)
-func (g *Game) textHeight() int {
+// novelHeight 返回小说滚动区行数:终端高度减去固定开销 17 行
+// (内容固定 10:状态2+分隔1+选项分隔1+选项4+分隔1+提示1;
+// RenderTV 外壳 7:天线2+外框2+屏幕框2+支脚1),下限 3;h<=0 时按 8 兜底
+func (g *Game) novelHeight() int {
 	const def = 8
 	h := g.shared.Height
 	if h <= 0 {
 		return def
 	}
-	if v := h - 17; v < def {
-		if v < 3 {
-			return 3
-		}
-		return v
+	v := h - 17
+	if v < 3 {
+		return 3
 	}
-	return def
+	return v
 }
 
 func (g *Game) renderStatus(l *domain.Life) string {
