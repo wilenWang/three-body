@@ -382,7 +382,7 @@ func (g *Game) View() string {
 	content = append(content, strings.Split(g.renderStatus(l), "\n")...)
 	content = append(content, strings.Repeat("─", cw))
 
-	// 小说滚动区:历史段落 + 打字机当前段;scrollOffset 为距底部偏移,右缘 ▲▼ 指示
+	// 小说滚动区:历史段落 + 打字机当前段;followBottom 贴底跟随,否则锚定 topLine,右缘 ▲▼ 指示
 	lines := g.renderNovelLines(cw - 2)
 	total := len(lines)
 	top := total - nh // followBottom:贴底
