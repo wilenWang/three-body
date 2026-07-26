@@ -126,6 +126,7 @@ type ChronicleEntry struct {
 	Category    EventCategory
 	Summary     string
 	FullText    string
+	EventText   string // 事件原文(小说式历史重建用;旧档可能为空,此时用 FullText 降级)
 	Choice      string
 	Consequence string
 	Tags        []string
