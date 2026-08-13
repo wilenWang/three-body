@@ -8,7 +8,9 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/wilenWang/three-body/internal/domain"
+	"github.com/wilenWang/three-body/internal/dynasty"
 	"github.com/wilenWang/three-body/internal/llm"
+	"github.com/wilenWang/three-body/internal/save"
 )
 
 func testGameLife() *domain.Life {
@@ -208,5 +210,43 @@ func TestGameViewFitsTerminal(t *testing.T) {
 		if w := lipgloss.Width(ln); w > 80 {
 			t.Errorf("第 %d 行宽度 = %d, want ≤ 80", i, w)
 		}
+	}
+}
+
+// TestEraDesc 验证朝代内相对年份 → 公元纪年的换算
+func TestEraDesc(t *testing.T) {
+	cases := []struct {
+		info dynasty.Info
+		year int
+		want string
+	}{
+		{dynasty.Info{Name: "秦", EraStart: -221}, 1, "公元前221年"},
+		{dynasty.Info{Name: "秦", EraStart: -221}, 30, "公元前192年"},
+		{dynasty.Info{Name: "唐", EraStart: 618}, 1, "公元618年"},
+		{dynasty.Info{Name: "唐", EraStart: 618}, 50, "公元667年"},
+		{dynasty.Info{Name: "?", EraStart: 0}, 3, "第3年"},
+	}
+	for _, c := range cases {
+		if got := eraDesc(c.info, c.year); got != c.want {
+			t.Errorf("eraDesc(%s, %d) = %q, want %q", c.info.Name, c.year, got, c.want)
+		}
+	}
+}
+
+// TestSaveCurrentAssignsSlot 首次存档自动分配 slot 并回填;已有 slot 时原地覆盖
+func TestSaveCurrentAssignsSlot(t *testing.T) {
+	t.Setenv("THREE_BODY_HOME", t.TempDir())
+	g := &Game{shared: &SharedState{Life: testGameLife(), Meta: save.Meta{}}}
+	if err := g.saveCurrent(false); err != nil {
+		t.Fatal(err)
+	}
+	if g.shared.Slot != "save_001" {
+		t.Errorf("slot = %q, want save_001", g.shared.Slot)
+	}
+	if err := g.saveCurrent(false); err != nil {
+		t.Fatal(err)
+	}
+	if g.shared.Slot != "save_001" {
+		t.Errorf("覆盖保存后 slot = %q, want save_001", g.shared.Slot)
 	}
 }

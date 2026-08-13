@@ -1,7 +1,10 @@
 package config
 
 import (
+	"os"
 	"testing"
+
+	"github.com/wilenWang/three-body/internal/save"
 )
 
 func setupTempHome(t *testing.T) {
@@ -54,6 +57,27 @@ func TestProviderConfOf(t *testing.T) {
 	c.Provider = "unknown"
 	if _, err := c.ProviderConfOf(); err == nil {
 		t.Error("expected error")
+	}
+}
+
+// TestSaveFilePerm config.yaml 含 API Key,必须以 0600 落盘
+func TestSaveFilePerm(t *testing.T) {
+	setupTempHome(t)
+	c := Default()
+	c.Anthropic.APIKey = "sk-test"
+	if err := Save(c); err != nil {
+		t.Fatal(err)
+	}
+	p, err := save.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("config perm = %o, want 600", got)
 	}
 }
 

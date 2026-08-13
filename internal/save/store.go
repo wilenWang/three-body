@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/wilenWang/three-body/internal/domain"
 )
 
 // Save 原子写入存档;传入 slot 空则自动分配
@@ -66,6 +68,23 @@ func Load(slot string) (*Snapshot, error) {
 	return &s, nil
 }
 
+// snapshotHead 只解码存档头部字段,供 List 展示用,避免反序列化完整大事记。
+// 注意:domain.Player/Turn 无 json tag,JSON 键名与字段名一致(首字母大写),此处需对齐。
+type snapshotHead struct {
+	Version   int       `json:"version"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Life      struct {
+		Player struct {
+			Name    string         `json:"Name"`
+			Dynasty domain.Dynasty `json:"Dynasty"`
+			Alive   bool           `json:"Alive"`
+		} `json:"Player"`
+		Turn struct {
+			Age int `json:"Age"`
+		} `json:"Turn"`
+	} `json:"life"`
+}
+
 // List 列出所有存档 slot,按 UpdatedAt 倒序
 func List() ([]ListItem, error) {
 	dir, err := SavesDir()
@@ -85,18 +104,30 @@ func List() ([]ListItem, error) {
 			continue
 		}
 		slot := strings.TrimSuffix(e.Name(), ".json")
-		s, err := Load(slot)
+		path := filepath.Join(dir, e.Name())
+		data, err := os.ReadFile(path)
 		if err != nil {
+			items = append(items, ListItem{Slot: slot, Corrupt: true})
+			continue
+		}
+		var head snapshotHead
+		if err := json.Unmarshal(data, &head); err != nil {
+			// 损坏档:与 Load 行为对齐,改名保留后标记
+			_ = os.Rename(path, filepath.Join(dir, slot+".corrupt.json"))
+			items = append(items, ListItem{Slot: slot, Corrupt: true})
+			continue
+		}
+		if head.Version > CurrentVersion {
 			items = append(items, ListItem{Slot: slot, Corrupt: true})
 			continue
 		}
 		items = append(items, ListItem{
 			Slot:      slot,
-			UpdatedAt: s.UpdatedAt,
-			Name:      s.Life.Player.Name,
-			Dynasty:   s.Life.Player.Dynasty.String(),
-			Age:       s.Life.Turn.Age,
-			Alive:     s.Life.Player.Alive,
+			UpdatedAt: head.UpdatedAt,
+			Name:      head.Life.Player.Name,
+			Dynasty:   head.Life.Player.Dynasty.String(),
+			Age:       head.Life.Turn.Age,
+			Alive:     head.Life.Player.Alive,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })

@@ -78,7 +78,7 @@ func (v *SavesScreen) load() tea.Cmd {
 	v.shared.Life = &life
 	v.shared.Meta = snap.Meta
 	v.shared.Slot = item.Slot
-	v.shared.LLMCalls = snap.Meta.LLMCalls
+	v.shared.LLMCalls.Store(int64(snap.Meta.LLMCalls))
 	if v.shared.Provider == nil {
 		v.shared.EnsureFake()
 	}

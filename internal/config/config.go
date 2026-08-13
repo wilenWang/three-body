@@ -83,7 +83,7 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-// Save 写配置
+// Save 写配置。config.yaml 含 API Key,以 0600 权限原子写,避免本机其他用户可读
 func Save(c *Config) error {
 	p, err := save.ConfigPath()
 	if err != nil {
@@ -97,15 +97,7 @@ func Save(c *Config) error {
 	if err != nil {
 		return err
 	}
-	return atomicWrite(p, data)
-}
-
-func atomicWrite(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return save.AtomicWriteFile(p, data, 0o600)
 }
 
 // ProviderConfOf 按当前 provider 取对应字段

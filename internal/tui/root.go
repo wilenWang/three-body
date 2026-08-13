@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"sync/atomic"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -41,7 +42,8 @@ type SharedState struct {
 	Life      *domain.Life
 	Slot      string // 当前存档 slot(空 = 未落盘)
 	StartTime time.Time
-	LLMCalls  int
+	// LLMCalls 用原子计数:请求 goroutine 累加,存档 goroutine/主循环读取,避免数据竞争
+	LLMCalls atomic.Int64
 	// 玩家输入的原始信息
 	BirthdayInput string
 	Meta          save.Meta
@@ -86,14 +88,22 @@ func NewRoot() *Root {
 }
 
 func (r *Root) Init() tea.Cmd {
-	// 加载配置(如果存在)
-	if cfg, err := config.Load(); err == nil {
-		r.shared.Config = cfg
-		if p, err := buildProvider(cfg); err == nil {
-			r.shared.Provider = p
-		}
+	init := r.screens[r.active].Init()
+	// 加载配置;损坏时提示用户并落回默认配置,而不是静默降级
+	cfg, err := config.Load()
+	if err != nil {
+		r.shared.Config = config.Default()
+		r.flash = "❌ 配置文件读取失败,已使用默认配置:" + err.Error()
+		return tea.Batch(init, clearFlashCmd())
 	}
-	return r.screens[r.active].Init()
+	r.shared.Config = cfg
+	if p, err := buildProvider(cfg); err == nil {
+		r.shared.Provider = p
+	} else {
+		r.flash = "❌ " + err.Error() + "(已使用 fake provider)"
+		return tea.Batch(init, clearFlashCmd())
+	}
+	return init
 }
 
 // buildProvider 根据 config 构造 Provider;失败 → fake

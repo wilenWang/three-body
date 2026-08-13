@@ -88,6 +88,10 @@ func TestList(t *testing.T) {
 	if items[0].Slot != "save_002" {
 		t.Errorf("order: %+v", items)
 	}
+	// 头部解码:姓名/年龄应从快照头部字段解出(domain 类型无 json tag,键名与字段名一致)
+	if items[0].Name != "李承霖" || items[0].Age != 1 || !items[0].Alive {
+		t.Errorf("head decode: %+v", items[0])
+	}
 }
 
 func TestDelete(t *testing.T) {
@@ -136,6 +140,47 @@ func TestLoadNewerVersion(t *testing.T) {
 	_, err := Load("save_001")
 	if err == nil {
 		t.Error("expected version error")
+	}
+}
+
+// TestListMarksCorrupt 损坏档在 List 中被标记并改名保留(与 Load 行为对齐)
+func TestListMarksCorrupt(t *testing.T) {
+	setupTempHome(t)
+	dir, _ := SavesDir()
+	_ = EnsureDir(dir)
+	if err := os.WriteFile(dir+"/save_bad.json", []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	items, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !items[0].Corrupt || items[0].Slot != "save_bad" {
+		t.Errorf("items = %+v, want 1 条 save_bad 损坏项", items)
+	}
+	if _, err := os.Stat(dir + "/save_bad.corrupt.json"); err != nil {
+		t.Error("损坏档应被改名保留")
+	}
+}
+
+// TestListNewerVersionCorrupt 新版本存档在列表中标记损坏但不改名
+func TestListNewerVersionCorrupt(t *testing.T) {
+	setupTempHome(t)
+	s := makeSnap()
+	s.Version = 999
+	if _, err := Save("save_001", s); err != nil {
+		t.Fatal(err)
+	}
+	items, err := List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || !items[0].Corrupt {
+		t.Errorf("items = %+v, want 1 条损坏项", items)
+	}
+	dir, _ := SavesDir()
+	if _, err := os.Stat(dir + "/save_001.json"); err != nil {
+		t.Error("新版本存档不应被改名")
 	}
 }
 

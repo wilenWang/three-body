@@ -115,7 +115,7 @@ func (d *DeathScreen) View() string {
 	sb.WriteString(fmt.Sprintf("最终属性: 体%d 智%d 魅%d 意%d 运%d 财%d\n",
 		a.Constitution, a.Intellect, a.Charisma, a.Willpower, a.Fortune, a.Wealth))
 	sb.WriteString(fmt.Sprintf("大事记条目: %d\n", len(l.Chronicle.Entries)))
-	sb.WriteString(fmt.Sprintf("LLM 调用: %d 次\n\n", d.shared.LLMCalls))
+	sb.WriteString(fmt.Sprintf("LLM 调用: %d 次\n\n", d.shared.LLMCalls.Load()))
 
 	items := []string{"导出传记(离线)", "润色导出(LLM)", "返回主菜单"}
 	for i, item := range items {

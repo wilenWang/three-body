@@ -242,7 +242,12 @@ func (c *ConfigScreen) View() string {
 	}
 	sb.WriteString("\n")
 	if c.fieldKey != "" {
-		sb.WriteString(Sub.Render("输入 " + c.fieldKey + ": ") + c.buf + "▍\n")
+		display := c.buf
+		if c.fieldKey == "apikey" {
+			// API Key 明文不回显,避免终端滚动历史/录屏泄露
+			display = strings.Repeat("•", len([]rune(c.buf)))
+		}
+		sb.WriteString(Sub.Render("输入 " + c.fieldKey + ": ") + display + "▍\n")
 	}
 	if c.msg != "" {
 		sb.WriteString(Muted.Render(c.msg) + "\n")

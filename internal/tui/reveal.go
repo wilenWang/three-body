@@ -28,14 +28,15 @@ func (r *Reveal) Init() tea.Cmd {
 	r.done = false
 	r.generated = false
 	r.full = ""
+	// 引擎在主循环内就绪,避免与请求 goroutine 竞争共享状态
+	if r.shared.Engine == nil {
+		r.shared.EnsureLifeInit(r.shared.Life.Player)
+	}
 	return tea.Batch(r.fetchPrologue(), tickReveal(40))
 }
 
 func (r *Reveal) fetchPrologue() tea.Cmd {
 	return func() tea.Msg {
-		if r.shared.Engine == nil {
-			r.shared.EnsureLifeInit(r.shared.Life.Player)
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		txt := r.shared.Engine.Prologue(ctx, r.shared.Life)

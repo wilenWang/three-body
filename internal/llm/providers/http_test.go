@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/wilenWang/three-body/internal/llm"
 )
@@ -151,5 +153,75 @@ func TestAnthropicProloguePolish(t *testing.T) {
 	}
 	if err := p.Ping(context.Background()); err != nil {
 		t.Errorf("ping: %v", err)
+	}
+}
+
+// fastRetry 把重试间隔压到 1ms,测试不退避等待
+func fastRetry() func() {
+	old := retryBackoff
+	retryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
+	return func() { retryBackoff = old }
+}
+
+// TestHTTPRetryTransientThenSuccess 5xx 两次后成功 → 共 3 次请求
+func TestHTTPRetryTransientThenSuccess(t *testing.T) {
+	defer fastRetry()()
+	var mu sync.Mutex
+	count := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		count++
+		n := count
+		mu.Unlock()
+		if n < 3 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	data, err := httpJSON(context.Background(), "POST", srv.URL, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != `{"ok":true}` {
+		t.Errorf("data = %q", data)
+	}
+	if count != 3 {
+		t.Errorf("requests = %d, want 3(首请求 + 2 次重试)", count)
+	}
+}
+
+// TestHTTPNoRetryOnClientError 4xx 不重试
+func TestHTTPNoRetryOnClientError(t *testing.T) {
+	defer fastRetry()()
+	count := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count++
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	if _, err := httpJSON(context.Background(), "POST", srv.URL, nil, nil); err == nil {
+		t.Fatal("expected error")
+	}
+	if count != 1 {
+		t.Errorf("requests = %d, want 1(4xx 不重试)", count)
+	}
+}
+
+// TestHTTPRetryGivesUp 一直 500 → 用尽重试次数后返回错误
+func TestHTTPRetryGivesUp(t *testing.T) {
+	defer fastRetry()()
+	count := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		count++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	if _, err := httpJSON(context.Background(), "POST", srv.URL, nil, nil); err == nil {
+		t.Fatal("expected error")
+	}
+	if count != 3 {
+		t.Errorf("requests = %d, want 3(首请求 + 2 次重试)", count)
 	}
 }

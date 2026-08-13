@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -46,9 +47,11 @@ type Game struct {
 	err          string
 	pickID       string
 
-	// 小说区渲染缓存:renderNovelLines 的输入指纹与结果
-	cacheKey   string
-	cacheLines []string
+	// 小说区渲染缓存:已沉淀段落的渲染结果。段落只增不改,增量追加;
+	// 打字机 tick 只重渲当前段,避免每帧全量重排历史
+	settledWidth int
+	settledCount int
+	settledLines []string
 }
 
 func NewGame(s *SharedState) *Game { return &Game{shared: s} }
@@ -67,7 +70,6 @@ func (g *Game) rebuildHistory() {
 	g.liveText, g.liveShown = "", 0
 	g.followBottom = true
 	g.topLine = 0
-	g.cacheKey = ""
 	l := g.shared.Life
 	if l == nil {
 		return
@@ -113,19 +115,20 @@ func (g *Game) startTurn() tea.Cmd {
 		g.shared.Life.Player.Alive = false
 		return SwitchTo(ScreenDeath)
 	}
+	// 引擎在主循环内就绪,避免与请求 goroutine 竞争共享状态
+	if g.shared.Engine == nil {
+		g.shared.EnsureLifeInit(g.shared.Life.Player)
+	}
 	g.state = gsGenEvent
 	return g.fetchEvent()
 }
 
 func (g *Game) fetchEvent() tea.Cmd {
 	return func() tea.Msg {
-		if g.shared.Engine == nil {
-			g.shared.EnsureLifeInit(g.shared.Life.Player)
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		ev := g.shared.Engine.RequestEvent(ctx, g.shared.Life)
-		g.shared.LLMCalls++
+		g.shared.LLMCalls.Add(1)
 		return gameEventMsg{ev: ev}
 	}
 }
@@ -135,7 +138,7 @@ func (g *Game) fetchOutcome(choiceID string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		oc := g.shared.Engine.RequestOutcome(ctx, g.shared.Life, g.event, choiceID)
-		g.shared.LLMCalls++
+		g.shared.LLMCalls.Add(1)
 		return gameOutcomeMsg{oc: oc}
 	}
 }
@@ -342,31 +345,17 @@ func (g *Game) saveCurrent(newSlot bool) error {
 		Life: *g.shared.Life,
 		Meta: g.shared.Meta,
 	}
-	snap.Meta.LLMCalls = g.shared.LLMCalls
+	snap.Meta.LLMCalls = int(g.shared.LLMCalls.Load())
 	snap.Meta.PlaytimeSeconds = int(time.Since(g.shared.StartTime).Seconds())
 	path, err := save.Save(slot, snap)
 	if err != nil {
 		return err
 	}
 	if slot == "" {
-		// 提取 slot
-		base := path
-		if i := lastIndex(base, "/"); i >= 0 {
-			base = base[i+1:]
-		}
-		base = strings.TrimSuffix(base, ".json")
-		g.shared.Slot = base
+		// 自动分配 slot 后,从返回路径反推 slot(用 filepath.Base,兼容 Windows 分隔符)
+		g.shared.Slot = strings.TrimSuffix(filepath.Base(path), ".json")
 	}
 	return nil
-}
-
-func lastIndex(s, sep string) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if strings.HasPrefix(s[i:], sep) {
-			return i
-		}
-	}
-	return -1
 }
 
 func (g *Game) View() string {
@@ -429,21 +418,27 @@ func (g *Game) View() string {
 	return RenderTV(g.shared.Width, content)
 }
 
-// renderNovelLines 把历史段落与打字机当前段渲染为固定宽度的显示行,带缓存
+// renderNovelLines 把历史段落与打字机当前段渲染为固定宽度的显示行。
+// 已沉淀段落只增不改 → 渲染结果增量缓存;每帧只重渲打字机当前段(内容短),避免全量重排历史。
 func (g *Game) renderNovelLines(width int) []string {
-	key := fmt.Sprintf("%d|%d|%d|%d", width, len(g.segments), g.liveShown, g.state)
-	if key == g.cacheKey {
-		return g.cacheLines
+	// 1) 已沉淀部分:宽度变化或历史被重建(rebuildHistory)时整体重置,否则只补渲染新增段落
+	if width != g.settledWidth || g.settledCount > len(g.segments) {
+		g.settledWidth = width
+		g.settledCount = 0
+		g.settledLines = g.settledLines[:0]
 	}
-	var out []string
-	for _, seg := range g.segments {
-		out = append(out, renderSegment(seg, width)...)
+	for i := g.settledCount; i < len(g.segments); i++ {
+		g.settledLines = append(g.settledLines, renderSegment(g.segments[i], width)...)
 	}
+	g.settledCount = len(g.segments)
+
+	// 2) 当前段:等待提示或打字机前缀,每帧可能变化,单独渲染
+	var live []string
 	switch g.state {
 	case gsIdle, gsGenEvent:
-		out = append(out, Muted.Render("正在推演此季命运……"))
+		live = []string{Muted.Render("正在推演此季命运……")}
 	case gsGenOut:
-		out = append(out, Muted.Render("命运推演中……"))
+		live = []string{Muted.Render("命运推演中……")}
 	case gsShowText, gsShowOut:
 		rs := []rune(g.liveText)
 		shown := g.liveShown
@@ -454,11 +449,11 @@ func (g *Game) renderNovelLines(width int) []string {
 		if g.state == gsShowOut {
 			kind = segOutcome
 		}
-		out = append(out, renderSegment(segment{kind: kind, text: string(rs[:shown])}, width)...)
+		live = renderSegment(segment{kind: kind, text: string(rs[:shown])}, width)
 	}
-	g.cacheKey = key
-	g.cacheLines = out
-	return out
+	out := make([]string, 0, len(g.settledLines)+len(live))
+	out = append(out, g.settledLines...)
+	return append(out, live...)
 }
 
 func (g *Game) hintLine() string {
@@ -514,12 +509,23 @@ func (g *Game) renderStatus(l *domain.Life) string {
 	return Title.Render(line1) + "  " + Muted.Render(class) + "\n" + Sub.Render(line2)
 }
 
+// eraDesc 把朝代内相对年份换算成公元纪年显示(朝代起止年为粗略值,
+// 人生超出朝代年限时按相对年外推;未知朝代兜底显示朝代内年份)
 func eraDesc(info dynasty.Info, year int) string {
-	if info.EraStart == 0 {
-		return fmt.Sprintf("元年%+d", year-1)
+	switch {
+	case info.EraStart > 0:
+		return fmt.Sprintf("公元%d年", info.EraStart+year-1)
+	case info.EraStart < 0:
+		// 数据用常规纪年:-221 即公元前221年
+		x := -info.EraStart - (year - 1)
+		if x <= 0 {
+			// 人生超出朝代年限,外推会穿零,退回相对年
+			return fmt.Sprintf("第%d年", year)
+		}
+		return fmt.Sprintf("公元前%d年", x)
+	default:
+		return fmt.Sprintf("第%d年", year)
 	}
-	// year 是相对朝代内年份,粗略映射
-	return fmt.Sprintf("元年+%d", year-1)
 }
 
 func tickGame(speed int) tea.Cmd {

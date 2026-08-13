@@ -73,15 +73,59 @@ func parseOutcome(txt string) (llm.Outcome, error) {
 	return o, nil
 }
 
-// httpJSON 通用 POST JSON,返回 response body
+// sharedHTTPClient 全局复用连接池(keep-alive),避免每次请求新建 client
+var sharedHTTPClient = &http.Client{Timeout: 60 * time.Second}
+
+// retryBackoff 瞬态失败(网络错误/429/5xx)的重试等待间隔
+var retryBackoff = []time.Duration{500 * time.Millisecond, time.Second}
+
+// transientError 标记瞬态失败,httpJSON 据此退避重试
+type transientError struct{ err error }
+
+func (e *transientError) Error() string { return e.err.Error() }
+func (e *transientError) Unwrap() error { return e.err }
+
+// isTransientStatus 可重试的 HTTP 状态码
+func isTransientStatus(code int) bool {
+	return code == http.StatusTooManyRequests ||
+		code == http.StatusInternalServerError ||
+		code == http.StatusBadGateway ||
+		code == http.StatusServiceUnavailable ||
+		code == http.StatusGatewayTimeout
+}
+
+// httpJSON 通用 POST JSON,返回 response body;对瞬态失败按 retryBackoff 退避重试
 func httpJSON(ctx context.Context, method, url string, headers map[string]string, body any) ([]byte, error) {
-	var buf bytes.Buffer
+	var payload []byte
 	if body != nil {
-		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
 			return nil, err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, method, url, &buf)
+	for attempt := 0; ; attempt++ {
+		data, err := postOnce(ctx, method, url, headers, payload)
+		if err == nil {
+			return data, nil
+		}
+		var te *transientError
+		if !errors.As(err, &te) || attempt >= len(retryBackoff) {
+			return nil, err
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(retryBackoff[attempt]):
+		}
+	}
+}
+
+// postOnce 单次 HTTP 请求;传输层错误与可重试状态码包装为 transientError
+func postOnce(ctx context.Context, method, url string, headers map[string]string, payload []byte) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -89,18 +133,21 @@ func httpJSON(ctx context.Context, method, url string, headers map[string]string
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: 60 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, &transientError{err}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return nil, &transientError{err}
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, truncate(string(data), 300))
+		err = fmt.Errorf("http %d: %s", resp.StatusCode, truncate(string(data), 300))
+		if isTransientStatus(resp.StatusCode) {
+			return nil, &transientError{err}
+		}
+		return nil, err
 	}
 	return data, nil
 }
